@@ -2,6 +2,7 @@
   "scheme": "Eyeballs",
   "project": "Eyeballs.xcodeproj",
   "appName": "Eyeballs",
+  "releaseTitleVersion": "tag",
   "notaryProfile": "eyeballs-notary",
   "versionSource": "agvtool",
   "dmgBackground": "Assets/DMGBackground.png",
