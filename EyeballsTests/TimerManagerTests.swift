@@ -243,6 +243,21 @@ struct TimerManagerTests {
         #expect(manager.countdown.formatted.isEmpty)
     }
 
+    @Test("Releasing an active manager ends sleep prevention")
+    func deinitEndsSleepPrevention() {
+        let mock = MockSleepManager()
+        var manager: TimerManager? = TimerManager(
+            sleepManager: mock,
+            notificationScheduler: MockNotificationScheduler()
+        )
+
+        manager?.activateIndefinitely()
+        #expect(mock.isAssertionActive)
+
+        manager = nil
+        #expect(!mock.isAssertionActive)
+    }
+
     // MARK: - Notifications
 
     @Test("No authorization request without a warning to schedule")
