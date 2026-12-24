@@ -26,6 +26,29 @@ final class CountdownState: ObservableObject {
     }
 }
 
+protocol NotificationScheduling {
+    /// `completion` may be called on any thread.
+    func requestAuthorization(completion: @escaping (_ granted: Bool) -> Void)
+    func add(_ request: UNNotificationRequest)
+    func removePendingRequest(withIdentifier identifier: String)
+}
+
+final class NotificationScheduler: NotificationScheduling {
+    func requestAuthorization(completion: @escaping (_ granted: Bool) -> Void) {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            completion(granted)
+        }
+    }
+
+    func add(_ request: UNNotificationRequest) {
+        UNUserNotificationCenter.current().add(request)
+    }
+
+    func removePendingRequest(withIdentifier identifier: String) {
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [identifier])
+    }
+}
+
 final class TimerManager: ObservableObject {
     @Published var isActive = false
     @Published var isIndefinite = false
@@ -33,12 +56,19 @@ final class TimerManager: ObservableObject {
     let countdown = CountdownState()
 
     private let sleepManager: SleepManaging
+    private let notificationScheduler: NotificationScheduling
     private var remainingTime: TimeInterval = 0
     private var timer: Timer?
     private var notificationObserver: Any?
+    /// Identifies the latest expiry warning, so late authorization replies for older ones are ignored.
+    private var expiryNotificationID = 0
 
-    init(sleepManager: SleepManaging = SleepManager()) {
+    init(
+        sleepManager: SleepManaging = SleepManager(),
+        notificationScheduler: NotificationScheduling = NotificationScheduler()
+    ) {
         self.sleepManager = sleepManager
+        self.notificationScheduler = notificationScheduler
         notificationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification,
             object: nil,
@@ -46,7 +76,6 @@ final class TimerManager: ObservableObject {
         ) { [weak self] _ in
             self?.deactivate()
         }
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
     deinit {
@@ -124,7 +153,22 @@ final class TimerManager: ObservableObject {
 
     private func scheduleExpiryNotification(in seconds: TimeInterval) {
         cancelExpiryNotification()
-        let warningAt = seconds - 60
+        guard seconds > 60 else { return }
+
+        // Requests added before the user grants authorization are rejected, so wait for the reply.
+        let id = expiryNotificationID
+        notificationScheduler.requestAuthorization { [weak self] granted in
+            guard granted else { return }
+            DispatchQueue.main.async {
+                guard let self, self.expiryNotificationID == id else { return }
+                self.addExpiryNotification()
+            }
+        }
+    }
+
+    /// Uses the current `remainingTime`, as the countdown keeps running while the permission prompt is open.
+    private func addExpiryNotification() {
+        let warningAt = remainingTime - 60
         guard warningAt > 0 else { return }
 
         let content = UNMutableNotificationContent()
@@ -134,10 +178,11 @@ final class TimerManager: ObservableObject {
 
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: warningAt, repeats: false)
         let request = UNNotificationRequest(identifier: "eyeballs.expiry", content: content, trigger: trigger)
-        UNUserNotificationCenter.current().add(request)
+        notificationScheduler.add(request)
     }
 
     private func cancelExpiryNotification() {
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["eyeballs.expiry"])
+        expiryNotificationID += 1
+        notificationScheduler.removePendingRequest(withIdentifier: "eyeballs.expiry")
     }
 }

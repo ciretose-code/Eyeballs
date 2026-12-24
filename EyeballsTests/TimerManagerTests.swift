@@ -1,8 +1,48 @@
 import Foundation
 import Testing
+import UserNotifications
 @testable import Eyeballs
 
-@Suite("TimerManager Tests")
+/// Holds authorization completions until the test answers them, like an open system prompt.
+final class MockNotificationScheduler: NotificationScheduling {
+    var authorizationCompletions: [(Bool) -> Void] = []
+    var addCallCount = 0
+    var pending: [String: UNNotificationRequest] = [:]
+
+    var pendingInterval: TimeInterval? {
+        (pending["eyeballs.expiry"]?.trigger as? UNTimeIntervalNotificationTrigger)?.timeInterval
+    }
+
+    func requestAuthorization(completion: @escaping (Bool) -> Void) {
+        authorizationCompletions.append(completion)
+    }
+
+    func add(_ request: UNNotificationRequest) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        addCallCount += 1
+        pending[request.identifier] = request
+    }
+
+    func removePendingRequest(withIdentifier identifier: String) {
+        pending[identifier] = nil
+    }
+
+    /// Answers every outstanding request from a background thread, then waits for the main queue to drain.
+    @MainActor
+    func answerAuthorization(granted: Bool) async {
+        let completions = authorizationCompletions
+        authorizationCompletions = []
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                completions.forEach { $0(granted) }
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+    }
+}
+
+// Serialized because pumping the main run loop also ticks timers owned by tests running in parallel.
+@Suite("TimerManager Tests", .serialized)
 struct TimerManagerTests {
 
     @Test("Activate sets active timed state")
@@ -201,6 +241,144 @@ struct TimerManagerTests {
 
         #expect(manager.isActive == false)
         #expect(manager.countdown.formatted.isEmpty)
+    }
+
+    // MARK: - Notifications
+
+    @Test("No authorization request without a warning to schedule")
+    @MainActor
+    func noAuthorizationWithoutWarning() {
+        let notifications = MockNotificationScheduler()
+        let manager = TimerManager(sleepManager: MockSleepManager(), notificationScheduler: notifications)
+        #expect(notifications.authorizationCompletions.isEmpty)
+
+        manager.activateIndefinitely()
+        #expect(notifications.authorizationCompletions.isEmpty)
+
+        manager.activate(seconds: 60)
+        #expect(notifications.authorizationCompletions.isEmpty)
+
+        manager.deactivate()
+    }
+
+    @Test("Timed session schedules warning only once authorized")
+    @MainActor
+    func timedSessionSchedulesAfterAuthorization() async {
+        let notifications = MockNotificationScheduler()
+        let manager = TimerManager(sleepManager: MockSleepManager(), notificationScheduler: notifications)
+
+        manager.activate(seconds: 600)
+        #expect(notifications.authorizationCompletions.count == 1)
+        #expect(notifications.addCallCount == 0)
+
+        await notifications.answerAuthorization(granted: true)
+        #expect(notifications.addCallCount == 1)
+        #expect(notifications.pendingInterval == 540)
+
+        manager.deactivate()
+        #expect(notifications.pending.isEmpty)
+    }
+
+    @Test("Converting indefinite session to timed requests authorization")
+    @MainActor
+    func addTimeToIndefiniteRequestsAuthorization() async {
+        let notifications = MockNotificationScheduler()
+        let manager = TimerManager(sleepManager: MockSleepManager(), notificationScheduler: notifications)
+
+        manager.activateIndefinitely()
+        #expect(notifications.authorizationCompletions.isEmpty)
+        manager.addTime(seconds: 600)
+        #expect(notifications.authorizationCompletions.count == 1)
+
+        await notifications.answerAuthorization(granted: true)
+        #expect(notifications.pendingInterval == 540)
+
+        manager.deactivate()
+    }
+
+    @Test("Denied authorization leaves timer running")
+    @MainActor
+    func deniedAuthorizationKeepsTimer() async {
+        let notifications = MockNotificationScheduler()
+        let manager = TimerManager(sleepManager: MockSleepManager(), notificationScheduler: notifications)
+
+        manager.activate(seconds: 600)
+        await notifications.answerAuthorization(granted: false)
+
+        #expect(notifications.addCallCount == 0)
+        #expect(manager.isActive == true)
+        #expect(manager.countdown.formatted.isEmpty == false)
+
+        manager.deactivate()
+    }
+
+    @Test("Authorization granted after deactivate or switch to indefinite schedules nothing")
+    @MainActor
+    func staleAuthorizationSchedulesNothing() async {
+        let notifications = MockNotificationScheduler()
+        let manager = TimerManager(sleepManager: MockSleepManager(), notificationScheduler: notifications)
+
+        manager.activate(seconds: 600)
+        manager.deactivate()
+        await notifications.answerAuthorization(granted: true)
+        #expect(notifications.addCallCount == 0)
+
+        manager.activate(seconds: 600)
+        manager.activateIndefinitely()
+        await notifications.answerAuthorization(granted: true)
+        #expect(notifications.addCallCount == 0)
+
+        manager.deactivate()
+    }
+
+    @Test("Changes while authorization is pending schedule one up-to-date warning")
+    @MainActor
+    func changesWhileAuthorizationPending() async {
+        let notifications = MockNotificationScheduler()
+        let manager = TimerManager(sleepManager: MockSleepManager(), notificationScheduler: notifications)
+
+        manager.activate(seconds: 600)
+        manager.activate(seconds: 300)
+        manager.addTime(seconds: 900)
+        await notifications.answerAuthorization(granted: true)
+
+        #expect(notifications.addCallCount == 1)
+        #expect(notifications.pendingInterval == 1140)
+
+        manager.deactivate()
+    }
+
+    @Test("Warning accounts for time elapsed while authorization was pending")
+    @MainActor
+    func warningAccountsForElapsedTime() async throws {
+        let notifications = MockNotificationScheduler()
+        let manager = TimerManager(sleepManager: MockSleepManager(), notificationScheduler: notifications)
+
+        manager.activate(seconds: 600)
+        pumpRunLoop(for: 1.5)
+        await notifications.answerAuthorization(granted: true)
+
+        let interval = try #require(notifications.pendingInterval)
+        #expect(interval < 540)
+        #expect(interval > 500)
+
+        manager.deactivate()
+    }
+
+    @Test("No warning when its time passes while authorization is pending")
+    @MainActor
+    func warningTimePassedWhilePending() async {
+        let notifications = MockNotificationScheduler()
+        let manager = TimerManager(sleepManager: MockSleepManager(), notificationScheduler: notifications)
+
+        manager.activate(seconds: 61)
+        pumpRunLoop(for: 1.5)
+        await notifications.answerAuthorization(granted: true)
+
+        #expect(notifications.addCallCount == 0)
+        #expect(manager.isActive == true)
+
+        manager.deactivate()
     }
 
     @MainActor
