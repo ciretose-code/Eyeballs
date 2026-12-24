@@ -28,7 +28,7 @@ struct ReleaseCheckManagerTests {
     @Test("Update check reports available release")
     func updateAvailable() async throws {
         let currentVersion = try #require(AppReleaseVersion(shortVersion: "1.1", buildVersion: "4"))
-        let checker = GitHubReleaseChecker(
+        let checker = try GitHubReleaseChecker(
             currentVersion: currentVersion,
             fetcher: MockReleaseFetcher(json: """
             {
@@ -50,7 +50,7 @@ struct ReleaseCheckManagerTests {
     @Test("Update check reports current version when already up to date")
     func updateNotNeeded() async throws {
         let currentVersion = try #require(AppReleaseVersion(shortVersion: "1.1", buildVersion: "5"))
-        let checker = GitHubReleaseChecker(
+        let checker = try GitHubReleaseChecker(
             currentVersion: currentVersion,
             fetcher: MockReleaseFetcher(json: """
             {
@@ -66,9 +66,9 @@ struct ReleaseCheckManagerTests {
     }
 
     @Test("Update check fails for invalid release tag")
-    func invalidReleaseTag() async {
+    func invalidReleaseTag() async throws {
         let currentVersion = AppReleaseVersion(shortVersion: "1.1", buildVersion: "5")
-        let checker = GitHubReleaseChecker(
+        let checker = try GitHubReleaseChecker(
             currentVersion: currentVersion!,
             fetcher: MockReleaseFetcher(json: """
             {
@@ -144,12 +144,53 @@ struct ReleaseCheckManagerTests {
     private func checkForUpdates(htmlURL: String) async throws -> ReleaseCheckOutcome {
         let currentVersion = try #require(AppReleaseVersion(shortVersion: "1.1", buildVersion: "4"))
         let json = try JSONEncoder().encode(["tag_name": "v1.1.5", "html_url": htmlURL])
-        let checker = GitHubReleaseChecker(
+        let checker = try GitHubReleaseChecker(
             currentVersion: currentVersion,
             fetcher: MockReleaseFetcher(json: String(decoding: json, as: UTF8.self))
         )
 
         return try await checker.checkForUpdates()
+    }
+
+    @Test("Update check sends an uncached request to the GitHub releases API")
+    func releaseRequest() async throws {
+        let currentVersion = try #require(AppReleaseVersion(shortVersion: "1.1", buildVersion: "5"))
+        let fetcher = MockReleaseFetcher(json: """
+        {
+          "tag_name": "v1.1.5",
+          "html_url": "https://github.com/ciretose-code/Eyeballs/releases/tag/v1.1.5"
+        }
+        """)
+
+        _ = try await GitHubReleaseChecker(currentVersion: currentVersion, fetcher: fetcher).checkForUpdates()
+
+        let request = try #require(fetcher.lastRequest)
+        #expect(request.url?.absoluteString == "https://api.github.com/repos/ciretose-code/Eyeballs/releases/latest")
+        #expect(request.cachePolicy == .reloadIgnoringLocalCacheData)
+        #expect(request.value(forHTTPHeaderField: "Accept") == "application/vnd.github+json")
+        #expect(request.value(forHTTPHeaderField: "User-Agent") == "Eyeballs/1.1.5")
+    }
+
+    @Test("Update checks share a dedicated session with short timeouts and no disk cache")
+    func dedicatedSession() throws {
+        let currentVersion = try #require(AppReleaseVersion(shortVersion: "1.1", buildVersion: "5"))
+        let session = GitHubReleaseChecker.session
+
+        #expect(session !== URLSession.shared)
+        #expect(session.configuration.timeoutIntervalForRequest == 15)
+        #expect(session.configuration.timeoutIntervalForResource == 30)
+        #expect((session.configuration.urlCache?.diskCapacity ?? 0) == 0)
+        #expect(try GitHubReleaseChecker(currentVersion: currentVersion).fetcher as? URLSession === session)
+        #expect(try GitHubReleaseChecker(bundle: .main).fetcher as? URLSession === session)
+    }
+
+    @Test("Release checker reports an invalid releases URL as such")
+    func invalidReleasesURL() throws {
+        let currentVersion = try #require(AppReleaseVersion(shortVersion: "1.1", buildVersion: "5"))
+
+        #expect(throws: URLError(.badURL)) {
+            try GitHubReleaseChecker(currentVersion: currentVersion, releasesURL: nil)
+        }
     }
 
     @Test("Automatic checks are enabled by default and respect a stored preference")
@@ -185,6 +226,7 @@ struct ReleaseCheckManagerTests {
 private final class MockReleaseFetcher: ReleaseFetching {
     private let data: Data
     private let response: URLResponse
+    private(set) var lastRequest: URLRequest?
 
     init(json: String, statusCode: Int = 200) {
         self.data = Data(json.utf8)
@@ -197,6 +239,7 @@ private final class MockReleaseFetcher: ReleaseFetching {
     }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-        (data, response)
+        lastRequest = request
+        return (data, response)
     }
 }

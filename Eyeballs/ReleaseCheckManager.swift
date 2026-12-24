@@ -126,27 +126,40 @@ struct GitHubReleaseChecker {
         }
     }
 
+    /// Shared by every check, since a session is retained until it is invalidated.
+    static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 15
+        configuration.timeoutIntervalForResource = 30
+        return URLSession(configuration: configuration)
+    }()
+
+    let fetcher: ReleaseFetching
     private let currentVersion: AppReleaseVersion
-    private let fetcher: ReleaseFetching
     private let releasesURL: URL
 
     init(
         currentVersion: AppReleaseVersion,
-        fetcher: ReleaseFetching = URLSession.shared,
-        releasesURL: URL = URL(string: "https://api.github.com/repos/ciretose-code/Eyeballs/releases/latest")!
-    ) {
+        fetcher: ReleaseFetching = Self.session,
+        releasesURL: URL? = URL(string: "https://api.github.com/repos/ciretose-code/Eyeballs/releases/latest")
+    ) throws {
+        guard let releasesURL else { throw URLError(.badURL) }
+
         self.currentVersion = currentVersion
         self.fetcher = fetcher
         self.releasesURL = releasesURL
     }
 
-    init?(bundle: Bundle = .main, fetcher: ReleaseFetching = URLSession.shared) {
-        guard let currentVersion = AppReleaseVersion(bundle: bundle) else { return nil }
-        self.init(currentVersion: currentVersion, fetcher: fetcher)
+    init(bundle: Bundle = .main, fetcher: ReleaseFetching = Self.session) throws {
+        guard let currentVersion = AppReleaseVersion(bundle: bundle) else {
+            throw ReleaseCheckError.invalidCurrentVersion
+        }
+
+        try self.init(currentVersion: currentVersion, fetcher: fetcher)
     }
 
     func checkForUpdates() async throws -> ReleaseCheckOutcome {
-        var request = URLRequest(url: releasesURL)
+        var request = URLRequest(url: releasesURL, cachePolicy: .reloadIgnoringLocalCacheData)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("Eyeballs/\(currentVersion.displayString)", forHTTPHeaderField: "User-Agent")
 
@@ -239,14 +252,14 @@ final class ReleaseCheckManager: ObservableObject {
     @Published private(set) var isChecking = false
     @Published private(set) var automaticChecksEnabled: Bool
 
-    private let makeChecker: () -> GitHubReleaseChecker?
+    private let makeChecker: () throws -> GitHubReleaseChecker
     private let openURL: (URL) -> Void
     private let defaults: UserDefaults
     private let now: () -> Date
     private var pollTimer: Timer?
 
     init(
-        makeChecker: @escaping () -> GitHubReleaseChecker? = { GitHubReleaseChecker() },
+        makeChecker: @escaping () throws -> GitHubReleaseChecker = { try GitHubReleaseChecker() },
         openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
         defaults: UserDefaults = .standard,
         now: @escaping () -> Date = Date.init
@@ -288,7 +301,7 @@ final class ReleaseCheckManager: ObservableObject {
 
         let lastCheck = defaults.object(forKey: ReleaseCheckSchedule.lastCheckDateKey) as? Date
         guard ReleaseCheckSchedule.isCheckDue(lastCheck: lastCheck, now: now()) else { return }
-        guard let checker = makeChecker() else { return }
+        guard let checker = try? makeChecker() else { return }
 
         isChecking = true
 
@@ -311,10 +324,6 @@ final class ReleaseCheckManager: ObservableObject {
 
     func checkForUpdates() {
         guard !isChecking else { return }
-        guard let checker = makeChecker() else {
-            presentError(ReleaseCheckError.invalidCurrentVersion)
-            return
-        }
 
         isChecking = true
 
@@ -322,7 +331,7 @@ final class ReleaseCheckManager: ObservableObject {
             defer { isChecking = false }
 
             do {
-                let outcome = try await checker.checkForUpdates()
+                let outcome = try await makeChecker().checkForUpdates()
                 defaults.set(now(), forKey: ReleaseCheckSchedule.lastCheckDateKey)
                 present(outcome)
             } catch {
