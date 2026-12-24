@@ -20,7 +20,15 @@ struct EyeballsApp: App {
             launchAtLoginManager: launchAtLoginManager,
             releaseCheckManager: releaseCheckManager
         )
-        releaseCheckManager.startAutomaticChecks()
+
+        // The test bundle runs inside this app, so skip the live GitHub check while testing.
+        if !Self.isHostingTests {
+            releaseCheckManager.startAutomaticChecks()
+        }
+    }
+
+    private static var isHostingTests: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 
     var body: some Scene {
