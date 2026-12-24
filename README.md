@@ -31,6 +31,10 @@ xcodebuild -project Eyeballs.xcodeproj -scheme Eyeballs -testPlan Eyeballs test
 
 `Config/Local.xcconfig` is gitignored so Team IDs stay out of the repo. Open `Eyeballs.xcodeproj` in Xcode to build and run directly.
 
+## Releasing
+
+Releases use the shared osxr toolkit, configured by `osxr.json`. In Claude Code, run `/osxr:release`, or run the toolkit's `release.sh` from the repo root on an up-to-date `main`. By default it does a dry run that only builds and signs the DMG; `--apply` also notarizes it and publishes the GitHub release. Signing keys live in `~/.config/osxr/`, never in the repo.
+
 ## Architecture
 
 | Component | Role |
