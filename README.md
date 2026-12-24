@@ -1,6 +1,9 @@
 # Eyeballs
 
 [![Tests](https://github.com/ciretose-code/Eyeballs/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/ciretose-code/Eyeballs/actions/workflows/test.yml)
+[![Release](https://img.shields.io/github/v/release/ciretose-code/Eyeballs)](https://github.com/ciretose-code/Eyeballs/releases/latest)
+![macOS 26+](https://img.shields.io/badge/macOS-26%2B-blue)
+[![License](https://img.shields.io/github/license/ciretose-code/Eyeballs)](LICENSE)
 
 A lightweight macOS menu bar app that prevents your display from sleeping.
 
