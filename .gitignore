@@ -6,7 +6,7 @@ xcuserdata/
 *.dSYM
 DerivedData/
 
-# Build output (release script)
+# Build output (osxr releases)
 build/
 
 # Swift Package Manager
@@ -24,3 +24,7 @@ build/
 # Local Apple Team ID — copy from Config/Local.xcconfig.template
 Config/Local.xcconfig
 Scripts/ExportOptions.plist
+
+# Release signing secrets — these belong in ~/.config/osxr/
+*.p8
+*.key

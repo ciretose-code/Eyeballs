@@ -6,6 +6,6 @@
   "versionSource": "agvtool",
   "dmgBackground": "Assets/DMGBackground.png",
   "releaseBranch": "main",
-  "runTests": false,
+  "runTests": true,
   "minisignPublicKeyURL": "https://ciretose.com/ciretose.pub"
 }
