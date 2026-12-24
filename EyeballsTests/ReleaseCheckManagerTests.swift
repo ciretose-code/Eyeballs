@@ -83,6 +83,75 @@ struct ReleaseCheckManagerTests {
         }
     }
 
+    @Test("Update check accepts release pages in this repository", arguments: [
+        "https://github.com/ciretose-code/Eyeballs/releases/tag/v1.1.5",
+        "https://www.github.com/ciretose-code/Eyeballs/releases/tag/v1.1.5",
+        "HTTPS://GitHub.com/ciretose-code/Eyeballs/releases/tag/v1.1.5"
+    ])
+    func trustedReleasePage(htmlURL: String) async throws {
+        let outcome = try await checkForUpdates(htmlURL: htmlURL)
+
+        #expect(outcome == .updateAvailable(
+            currentVersion: "1.1.4",
+            latestVersion: "1.1.5",
+            releasePage: try #require(URL(string: htmlURL))
+        ))
+    }
+
+    @Test("Update check rejects release pages outside this repository", arguments: [
+        // Scheme
+        "http://github.com/ciretose-code/Eyeballs/releases/tag/v1.1.5",
+        "javascript:alert(1)",
+        "file:///ciretose-code/Eyeballs/releases/tag/v1.1.5",
+        "//github.com/ciretose-code/Eyeballs/releases/tag/v1.1.5",
+        "/ciretose-code/Eyeballs/releases/tag/v1.1.5",
+        // Host
+        "https://evil.com/ciretose-code/Eyeballs/releases/tag/v1.1.5",
+        "https://github.com.evil.com/ciretose-code/Eyeballs/releases/tag/v1.1.5",
+        "https://evilgithub.com/ciretose-code/Eyeballs/releases/tag/v1.1.5",
+        "https://gist.github.com/ciretose-code/Eyeballs/releases/tag/v1.1.5",
+        "https://github.com./ciretose-code/Eyeballs/releases/tag/v1.1.5",
+        "https:///ciretose-code/Eyeballs/releases/tag/v1.1.5",
+        // User info and port
+        "https://github.com@evil.com/ciretose-code/Eyeballs/releases/tag/v1.1.5",
+        "https://github.com:443@evil.com/ciretose-code/Eyeballs/releases/tag/v1.1.5",
+        "https://user@github.com/ciretose-code/Eyeballs/releases/tag/v1.1.5",
+        "https://user:password@github.com/ciretose-code/Eyeballs/releases/tag/v1.1.5",
+        "https://github.com:8443/ciretose-code/Eyeballs/releases/tag/v1.1.5",
+        // Path
+        "https://github.com",
+        "https://github.com/ciretose-code/Eyeballs",
+        "https://github.com/ciretose-code/Eyeballs-evil/releases/tag/v1.1.5",
+        "https://github.com/evil/Eyeballs/releases/tag/v1.1.5",
+        "https://github.com/evil/ciretose-code/Eyeballs/releases/tag/v1.1.5",
+        "https://github.com//ciretose-code/Eyeballs/releases/tag/v1.1.5",
+        "https://github.com/evil?/ciretose-code/Eyeballs/",
+        "https://github.com/evil#/ciretose-code/Eyeballs/",
+        "https://github.com/ciretose-code/Eyeballs/../../evil/repo",
+        "https://github.com/ciretose-code/Eyeballs/./releases",
+        "https://github.com/ciretose-code/Eyeballs/..",
+        "https://github.com/ciretose-code/Eyeballs/%2e%2e/%2E%2E/evil/repo",
+        "https://github.com/ciretose-code/Eyeballs/..%2f..%2fevil/repo",
+        "https://github.com/ciretose-code/Eyeballs/%252e%252e/%252e%252e/evil/repo",
+        #"https://github.com/ciretose-code/Eyeballs/..\..\evil/repo"#
+    ])
+    func untrustedReleasePage(htmlURL: String) async {
+        await #expect(throws: ReleaseCheckError.invalidResponse) {
+            try await checkForUpdates(htmlURL: htmlURL)
+        }
+    }
+
+    private func checkForUpdates(htmlURL: String) async throws -> ReleaseCheckOutcome {
+        let currentVersion = try #require(AppReleaseVersion(shortVersion: "1.1", buildVersion: "4"))
+        let json = try JSONEncoder().encode(["tag_name": "v1.1.5", "html_url": htmlURL])
+        let checker = GitHubReleaseChecker(
+            currentVersion: currentVersion,
+            fetcher: MockReleaseFetcher(json: String(decoding: json, as: UTF8.self))
+        )
+
+        return try await checker.checkForUpdates()
+    }
+
     @Test("Automatic checks are enabled by default and respect a stored preference")
     func automaticChecksDefault() throws {
         let suiteName = "ReleaseCheckScheduleTests.\(UUID().uuidString)"

@@ -165,6 +165,10 @@ struct GitHubReleaseChecker {
         }
 
         let release = try JSONDecoder().decode(GitHubRelease.self, from: data)
+        guard Self.isTrustedReleasePage(release.htmlURL) else {
+            throw ReleaseCheckError.invalidResponse
+        }
+
         guard let latestVersion = ReleaseVersion(string: release.tagName) else {
             throw ReleaseCheckError.invalidReleaseVersion(release.tagName)
         }
@@ -178,6 +182,26 @@ struct GitHubReleaseChecker {
         }
 
         return .upToDate(currentVersion: currentVersion.displayString)
+    }
+
+    /// The release page is opened in the browser, so only accept this project's GitHub pages.
+    private static func isTrustedReleasePage(_ url: URL) -> Bool {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: true),
+              components.scheme?.lowercased() == "https",
+              let host = components.host?.lowercased(),
+              ["github.com", "www.github.com"].contains(host),
+              components.user == nil,
+              components.password == nil,
+              components.port == nil else {
+            return false
+        }
+
+        // Release paths never need percent-encoding, so reject it rather than
+        // guess how the browser or GitHub would decode an encoded traversal.
+        let path = components.percentEncodedPath
+        return path.hasPrefix("/ciretose-code/Eyeballs/")
+            && !path.contains("%")
+            && !path.split(separator: "/").contains { $0 == "." || $0 == ".." }
     }
 }
 
