@@ -1,3 +1,4 @@
+import IOKit.pwr_mgt
 import Testing
 @testable import Eyeballs
 
@@ -36,5 +37,23 @@ struct SleepManagerTests {
         let manager = SleepManager()
         manager.disableSleepPrevention()
         #expect(manager.isAssertionActive == false)
+    }
+
+    @Test("Releasing an active manager releases its system assertion")
+    func deinitReleasesAssertion() {
+        var manager: SleepManager? = SleepManager()
+        #expect(manager?.enableSleepPrevention() == true)
+        let assertionID = manager?.assertionID ?? IOPMAssertionID(0)
+        #expect(systemAssertionExists(assertionID))
+
+        manager = nil
+        #expect(!systemAssertionExists(assertionID))
+    }
+
+    // Looks up one assertion by ID, since parallel tests create others with the same name.
+    private func systemAssertionExists(_ id: IOPMAssertionID) -> Bool {
+        guard let properties = IOPMAssertionCopyProperties(id) else { return false }
+        properties.release()
+        return true
     }
 }

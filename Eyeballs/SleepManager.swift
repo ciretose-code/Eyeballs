@@ -7,8 +7,12 @@ protocol SleepManaging {
 }
 
 final class SleepManager: SleepManaging {
-    private var assertionID: IOPMAssertionID = IOPMAssertionID(0)
+    private(set) var assertionID: IOPMAssertionID = IOPMAssertionID(0)
     private(set) var isAssertionActive = false
+
+    deinit {
+        disableSleepPrevention()
+    }
 
     func enableSleepPrevention() -> Bool {
         guard !isAssertionActive else { return true }
