@@ -8,12 +8,25 @@ A lightweight macOS menu bar app that prevents your display from sleeping.
 
 ## What it does
 
-Eyeballs sits in your menu bar and uses an IOKit power assertion to keep your display awake for a chosen duration. Click the icon to set a timer — by minutes (5–50), hours (1–24), until a specific half-hour boundary before midnight, or indefinitely. While active, the icon changes and the remaining time is shown in the menu bar. You can add more time while a timer is already running, or deactivate it at any time.
+Eyeballs sits in your menu bar and uses an IOKit power assertion to keep your display awake for a chosen duration. Click the icon to set a timer — by minutes (5–50), hours (1–24), until a specific half-hour mark up to midnight, or indefinitely. While active, the icon changes from a half-closed eye to an open one and the remaining time is shown in the menu bar. You can add more time while a timer is already running, or deactivate it at any time. If you allow notifications, Eyeballs warns you one minute before a timer ends.
+
+Right-click (or Control-click) the icon for settings:
+
+- **Show Remaining Time in Menu Bar** — on by default
+- **Launch at Login**
+- **Check for Updates…** — checks GitHub for a newer release
+- **Automatically Check for Updates** — about once a day, on by default; Eyeballs never downloads or installs updates itself
+
+## Installing
+
+Download the notarized DMG from the [latest release](https://github.com/ciretose-code/Eyeballs/releases/latest) and drag Eyeballs to Applications.
+
+Each release also includes `SHA256SUMS` and a [minisign](https://jedisct1.github.io/minisign/) signature, `SHA256SUMS.minisig`, for verifying the download. The public key is at [ciretose.com/ciretose.pub](https://ciretose.com/ciretose.pub).
 
 ## Requirements
 
-- macOS 13 Ventura or later
-- Xcode 15 or later (to build from source)
+- macOS 26 Tahoe or later
+- Xcode 26 or later (to build from source)
 
 ## Building from source
 
@@ -43,11 +56,13 @@ Releases use the shared osxr toolkit, configured by `osxr.json`. In Claude Code,
 |---|---|
 | `SleepManager` | Wraps IOKit (`IOPMAssertion`) to prevent display sleep; conforms to `SleepManaging` for testability |
 | `TimerManager` | Owns all timer state (`@Published`); handles countdown, add-time-while-running, and indefinite mode |
-| `EyeballsMenu` | SwiftUI menu UI; observes `TimerManager`; renders time options and the Launch at Login toggle |
-| `EyeballsApp` | Entry point; creates the `NSStatusItem`; toggles the icon between `eye` and `eye.slash` |
+| `StatusItemController` | Owns the `NSStatusItem`; builds the timer (left-click) and settings (right-click) menus; observes the managers and updates the icon and remaining time |
+| `EyeballsMenuContent` | Menu logic without UI: time options, "Until" times, status text, and icon choice (`eye` / `eye.half.closed`) |
+| `ReleaseCheckManager` | Checks GitHub for new releases, manually or about once a day, and offers to open the release page |
+| `EyeballsApp` | Entry point; creates the managers and the `StatusItemController` |
 | `LaunchAtLoginManager` | Wraps `SMAppService` to register/unregister the app as a login item |
 
-No external dependencies — pure Foundation, SwiftUI, AppKit, and IOKit.
+No external dependencies — only Apple frameworks (SwiftUI, AppKit, Combine, IOKit, UserNotifications, and ServiceManagement).
 
 ## License
 
