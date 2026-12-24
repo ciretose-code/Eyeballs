@@ -1,5 +1,7 @@
 # Eyeballs
 
+[![Tests](https://github.com/ciretose-code/Eyeballs/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/ciretose-code/Eyeballs/actions/workflows/test.yml)
+
 A lightweight macOS menu bar app that prevents your display from sleeping.
 
 **[ciretose.com/eyeballs](https://ciretose.com/eyeballs/)**
